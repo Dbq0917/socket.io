@@ -7,6 +7,11 @@ const debug = debugModule("engine:ws");
 
 export class WebSocket extends Transport {
   private socket: WsWebSocket;
+  /**
+   * Whether the underlying ws sender can send pre-encoded frames (cached
+   * since it only depends on constructor-time options).
+   */
+  private readonly canSendPreEncodedFrame: boolean;
 
   /**
    * WebSocket transport
@@ -17,6 +22,10 @@ export class WebSocket extends Transport {
   constructor(req: EngineRequest, opts: TransportOptions) {
     super(req, opts);
     this.socket = req.websocket;
+    this.canSendPreEncodedFrame =
+      !opts.perMessageDeflate &&
+      // @ts-expect-error use of untyped member
+      typeof this.socket?._sender?.sendFrame === "function";
     this.socket.on("message", (data, isBinary) => {
       const message = isBinary ? data : data.toString();
       debug('received "%s"', message);
@@ -73,9 +82,7 @@ export class WebSocket extends Transport {
    */
   private _canSendPreEncodedFrame(packet: Packet) {
     return (
-      !this.opts.perMessageDeflate &&
-      // @ts-expect-error use of untyped member
-      typeof this.socket?._sender?.sendFrame === "function" &&
+      this.canSendPreEncodedFrame &&
       packet.options?.wsPreEncodedFrame !== undefined
     );
   }

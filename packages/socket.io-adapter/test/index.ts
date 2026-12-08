@@ -182,6 +182,158 @@ describe("socket.io-adapter", () => {
     });
   });
 
+  it("should only deliver once to sockets in several targeted rooms", () => {
+    let ids = [];
+    function socket(id) {
+      return [
+        id,
+        {
+          id,
+          client: {
+            writeToEngine(payload, opts) {
+              ids.push(id);
+            },
+          },
+        },
+      ];
+    }
+    const nsp = {
+      server: {
+        encoder: {
+          encode() {
+            return ["123"];
+          },
+        },
+      },
+      // @ts-ignore
+      sockets: new Map([socket("s1"), socket("s2"), socket("s3")]),
+    };
+    const adapter = new Adapter(nsp);
+    adapter.addAll("s1", new Set(["r1", "r2"]));
+    adapter.addAll("s2", new Set(["r1"]));
+    adapter.addAll("s3", new Set(["r2"]));
+
+    adapter.broadcast([], {
+      rooms: new Set(["r1", "r2"]),
+    });
+    expect(ids).to.eql(["s1", "s2", "s3"]);
+
+    // a second broadcast must not be impacted by the first one
+    ids = [];
+    adapter.broadcast([], {
+      rooms: new Set(["r2"]),
+    });
+    expect(ids).to.eql(["s1", "s3"]);
+  });
+
+  it("should reflect membership changes in following broadcasts", () => {
+    let ids = [];
+    function socket(id) {
+      return [
+        id,
+        {
+          id,
+          client: {
+            writeToEngine(payload, opts) {
+              ids.push(id);
+            },
+          },
+        },
+      ];
+    }
+    const nsp = {
+      server: {
+        encoder: {
+          encode() {
+            return ["123"];
+          },
+        },
+      },
+      // @ts-ignore
+      sockets: new Map([socket("s1"), socket("s2"), socket("s3")]),
+    };
+    const adapter = new Adapter(nsp);
+    adapter.addAll("s1", new Set(["r1"]));
+    adapter.addAll("s2", new Set(["r1"]));
+
+    adapter.broadcast([], { rooms: new Set(["r1"]) });
+    expect(ids).to.eql(["s1", "s2"]);
+
+    // a socket that has left the room must not receive further packets
+    ids = [];
+    adapter.del("s2", "r1");
+    adapter.broadcast([], { rooms: new Set(["r1"]) });
+    expect(ids).to.eql(["s1"]);
+
+    // a socket that has joined the room must receive the following packets
+    ids = [];
+    adapter.addAll("s3", new Set(["r1"]));
+    adapter.broadcast([], { rooms: new Set(["r1"]) });
+    expect(ids).to.eql(["s1", "s3"]);
+
+    // a socket that has left all its rooms must not receive further packets
+    ids = [];
+    adapter.delAll("s1");
+    adapter.broadcast([], { rooms: new Set(["r1"]) });
+    expect(ids).to.eql(["s3"]);
+  });
+
+  it("should not leak rooms or flags between consecutive broadcasts", () => {
+    const received = { s1: [], s2: [] };
+    function socket(id) {
+      return [
+        id,
+        {
+          id,
+          client: {
+            writeToEngine(payload, opts) {
+              received[id].push(opts.compress);
+            },
+          },
+        },
+      ];
+    }
+    const nsp = {
+      server: {
+        encoder: {
+          encode(packet) {
+            return [packet.data];
+          },
+        },
+      },
+      // @ts-ignore
+      sockets: new Map([socket("s1"), socket("s2")]),
+    };
+    const adapter = new Adapter(nsp);
+    adapter.addAll("s1", new Set(["r1"]));
+    adapter.addAll("s2", new Set(["r2"]));
+
+    adapter.broadcast(
+      { data: "first" },
+      {
+        rooms: new Set(["r1"]),
+        flags: { compress: false },
+      },
+    );
+    adapter.broadcast(
+      { data: "second" },
+      {
+        rooms: new Set(["r2"]),
+        flags: { compress: true },
+      },
+    );
+    adapter.broadcast(
+      { data: "third" },
+      {
+        rooms: new Set(["r1"]),
+      },
+    );
+
+    // each message must only reach its own room, with its own compress flag
+    expect(received.s1).to.eql([false, undefined]);
+    expect(received.s2).to.eql([true]);
+  });
+
   describe("utility methods", () => {
     let adapter;
 

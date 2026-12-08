@@ -34,6 +34,14 @@ export interface BroadcastOptions {
   flags?: BroadcastFlags;
 }
 
+/**
+ * Maximum number of entries in the per-room socket list cache. The cache
+ * speeds up broadcasts to small rooms (the most latency-sensitive path) while
+ * keeping a bounded memory footprint, independent of the number of distinct
+ * room names used by the application.
+ */
+const SOCKETS_CACHE_CAPACITY = 1000;
+
 interface SessionToPersist {
   sid: SocketId;
   pid: PrivateSessionId;
@@ -47,6 +55,12 @@ export class Adapter extends EventEmitter {
   public rooms: Map<Room, Set<SocketId>> = new Map();
   public sids: Map<SocketId, Set<Room>> = new Map();
   private readonly encoder;
+  /**
+   * Resolved socket lists per room, ordered by least recent usage. Entries
+   * are invalidated whenever the membership of the room changes, and the
+   * size of the map is capped by {@link SOCKETS_CACHE_CAPACITY}.
+   */
+  private socketsCache: Map<Room, any[]> = new Map();
 
   /**
    * In-memory adapter constructor.
@@ -100,6 +114,7 @@ export class Adapter extends EventEmitter {
         this.rooms.get(room).add(id);
         this.emit("join-room", room, id);
       }
+      this.socketsCache.delete(room);
     }
   }
 
@@ -123,6 +138,7 @@ export class Adapter extends EventEmitter {
       const deleted = _room.delete(id);
       if (deleted) {
         this.emit("leave-room", room, id);
+        this.socketsCache.delete(room);
       }
       if (_room.size === 0 && this.rooms.delete(room)) {
         this.emit("delete-room", room);
@@ -335,35 +351,76 @@ export class Adapter extends EventEmitter {
     const except = this.computeExceptSids(opts.except);
 
     if (rooms.size) {
-      const ids = new Set();
+      // a socket that is present in several of the targeted rooms must only
+      // receive the packet once (no deduplication needed with a single room)
+      const ids = rooms.size > 1 ? new Set<SocketId>() : null;
       for (const room of rooms) {
-        if (!this.rooms.has(room)) continue;
+        const sockets = this.cachedSockets(room);
+        if (!sockets) continue;
 
-        for (const id of this.rooms.get(room)) {
-          if (ids.has(id) || except.has(id)) continue;
-          const socket = this.nsp.sockets.get(id);
-          if (socket) {
-            callback(socket);
-            ids.add(id);
+        for (let i = 0; i < sockets.length; i++) {
+          const socket = sockets[i];
+          if (ids !== null) {
+            if (ids.has(socket.id)) continue;
+            ids.add(socket.id);
           }
+          if (except !== null && except.has(socket.id)) continue;
+          callback(socket);
         }
       }
     } else {
       for (const [id] of this.sids) {
-        if (except.has(id)) continue;
+        if (except !== null && except.has(id)) continue;
         const socket = this.nsp.sockets.get(id);
         if (socket) callback(socket);
       }
     }
   }
 
+  /**
+   * Returns the resolved list of sockets currently in the given room, from
+   * the cache if possible. The returned array must not be mutated by the
+   * caller.
+   */
+  private cachedSockets(room: Room): any[] | undefined {
+    const cached = this.socketsCache.get(room);
+    if (cached !== undefined) {
+      // mark the entry as most recently used
+      this.socketsCache.delete(room);
+      this.socketsCache.set(room, cached);
+      return cached;
+    }
+
+    const members = this.rooms.get(room);
+    if (members === undefined) {
+      return undefined;
+    }
+
+    const sockets = [];
+    for (const id of members) {
+      const socket = this.nsp.sockets.get(id);
+      if (socket) {
+        sockets.push(socket);
+      }
+    }
+
+    if (this.socketsCache.size >= SOCKETS_CACHE_CAPACITY) {
+      // evict the least recently used entry
+      this.socketsCache.delete(this.socketsCache.keys().next().value);
+    }
+    this.socketsCache.set(room, sockets);
+    return sockets;
+  }
+
   private computeExceptSids(exceptRooms?: Set<Room>) {
+    if (!exceptRooms || exceptRooms.size === 0) {
+      return null;
+    }
     const exceptSids = new Set();
-    if (exceptRooms && exceptRooms.size > 0) {
-      for (const room of exceptRooms) {
-        if (this.rooms.has(room)) {
-          this.rooms.get(room).forEach((sid) => exceptSids.add(sid));
-        }
+    for (const room of exceptRooms) {
+      const members = this.rooms.get(room);
+      if (members !== undefined) {
+        members.forEach((sid) => exceptSids.add(sid));
       }
     }
     return exceptSids;

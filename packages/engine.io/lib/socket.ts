@@ -503,7 +503,9 @@ export class Socket extends EventEmitter {
     }
 
     if ("closing" !== this.readyState && "closed" !== this.readyState) {
-      debug('sending packet "%s" (%s)', type, data);
+      if (debug.enabled) {
+        debug('sending packet "%s" (%s)', type, data);
+      }
 
       // compression is enabled by default
       options.compress = options.compress !== false;
@@ -517,6 +519,24 @@ export class Socket extends EventEmitter {
 
       // exports packetCreate event
       this.emit("packetCreate", packet);
+
+      if (callback === undefined && this.writeBuffer.length === 0) {
+        // fast path: the buffer is empty, so the packet can be sent right
+        // away without going through the buffer (note: the transport may
+        // still discard it if it is not currently writable)
+        if (this.transport.writable) {
+          if (debug.enabled) {
+            debug("flushing buffer to transport");
+          }
+          const packets = [packet];
+          this.emit("flush", packets);
+          this.server.emit("flush", this, packets);
+          this.transport.send(packets);
+          this.emit("drain");
+          this.server.emit("drain", this);
+          return;
+        }
+      }
 
       this.writeBuffer.push(packet);
 
@@ -538,7 +558,9 @@ export class Socket extends EventEmitter {
       this.transport.writable &&
       this.writeBuffer.length
     ) {
-      debug("flushing buffer to transport");
+      if (debug.enabled) {
+        debug("flushing buffer to transport");
+      }
       this.emit("flush", this.writeBuffer);
       this.server.emit("flush", this, this.writeBuffer);
       const wbuf = this.writeBuffer;
@@ -547,8 +569,6 @@ export class Socket extends EventEmitter {
       if (this.packetsFn.length) {
         this.sentCallbackFn.push(this.packetsFn);
         this.packetsFn = [];
-      } else {
-        this.sentCallbackFn.push(null);
       }
 
       this.transport.send(wbuf);
