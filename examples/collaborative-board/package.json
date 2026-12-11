@@ -1,0 +1,16 @@
+{
+  "name": "@socket.io/collaborative-board-example",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Reliable collaborative board presence, acknowledgement, history, replay, and export example",
+  "scripts": {
+    "start": "node server.mjs",
+    "e2e": "node e2e.mjs",
+    "check": "node ../../task-verify/acceptance.mjs && node ../../task-verify/bench.mjs --strict && node ../../task-verify/memory-bench.mjs --strict"
+  },
+  "dependencies": {
+    "socket.io": "^4.8.4",
+    "socket.io-client": "^4.8.4"
+  }
+}

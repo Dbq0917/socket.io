@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>协同画板 · 工单验收演示</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="kick-overlay" class="kick-overlay hidden">
+      <div class="kick-card">
+        <h2>会议席位已被主持席移除</h2>
+        <p id="kick-reason">这块屏幕已转黑，所有同身份窗口都会收到同一个踢出席位事件。</p>
+        <button id="rejoin-button" type="button">重新加入（需主持席恢复）</button>
+      </div>
+    </div>
+
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark"> board</span>
+        <div>
+          <strong>协同画板</strong>
+          <small id="room-label">meeting / board</small>
+        </div>
+      </div>
+      <div class="status-pills">
+        <span class="pill" id="connection-pill">连接中…</span>
+        <span class="pill seat-pill" title="按 userId 归并后的规范席位数">
+          席位 <b id="seat-count">0</b>
+          <em id="surface-counts"></em>
+        </span>
+        <span class="pill badge-pill" id="badge-pill" title="同一用户跨窗口只计一次">
+          通知 <b id="notification-badge">0</b>
+          <i id="flash-count">闪 0</i>
+        </span>
+        <span class="pill" id="sync-pill">sync idle</span>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="board-column">
+        <div class="toolbar" role="toolbar" aria-label="画板工具">
+          <div class="tool-group" id="tool-group">
+            <button type="button" class="tool-button active" data-tool="pen">笔迹</button>
+            <button type="button" class="tool-button" data-tool="eraser">橡皮擦</button>
+            <button type="button" class="tool-button" data-tool="cursor">仅光标</button>
+            <button type="button" class="tool-button danger" id="clear-button">清空</button>
+          </div>
+          <div class="tool-group colors" id="color-group">
+            <button type="button" class="color-button active" data-color="#111827" style="--color:#111827" aria-label="黑色"></button>
+            <button type="button" class="color-button" data-color="#dc2626" style="--color:#dc2626" aria-label="红色"></button>
+            <button type="button" class="color-button" data-color="#2563eb" style="--color:#2563eb" aria-label="蓝色"></button>
+            <button type="button" class="color-button" data-color="#16a34a" style="--color:#16a34a" aria-label="绿色"></button>
+          </div>
+          <label class="width-control">
+            粗细
+            <input id="stroke-width" type="range" min="1" max="18" value="4" />
+            <span id="width-value">4</span>
+          </label>
+          <div class="tool-actions">
+            <button type="button" id="replay-button">回放对齐</button>
+            <button type="button" id="export-button">导出纪要</button>
+          </div>
+        </div>
+
+        <div class="canvas-shell">
+          <canvas id="board-canvas" width="1920" height="1080" aria-label="协同画笔画布"></canvas>
+          <div id="cursor-layer" class="cursor-layer"></div>
+          <div id="replay-banner" class="replay-banner hidden"></div>
+        </div>
+        <p class="hint">坐标使用 1920×1080 逻辑画布；橡皮擦是持久操作，远程光标走独立临时通道，不进入回放。</p>
+      </section>
+
+      <aside class="side-panel">
+        <section class="panel">
+          <h3>身份与席位</h3>
+          <label class="field">
+            用户 ID
+            <input id="user-id" type="text" value="person-1" />
+          </label>
+          <label class="field">
+            窗口标签
+            <input id="tab-id" type="text" />
+          </label>
+          <label class="field">
+            表面
+            <select id="surface-select">
+              <option value="board">board</option>
+              <option value="chat">chat</option>
+              <option value="screen">screen</option>
+            </select>
+          </label>
+          <button type="button" class="primary" id="reconnect-button">用当前身份重连</button>
+          <button type="button" class="danger" id="kick-self-button">主持席移除我</button>
+          <ul id="seat-list" class="seat-list"></ul>
+        </section>
+
+        <section class="panel">
+          <h3>通知去重</h3>
+          <button type="button" class="primary" id="notify-button">给当前用户发一条通知</button>
+          <button type="button" id="read-all-button">全部已读</button>
+          <ul id="notification-list" class="notification-list"></ul>
+        </section>
+
+        <section class="panel">
+          <h3>导出与回放</h3>
+          <div id="export-info" class="export-info">尚未导出</div>
+          <a id="svg-download" class="download-link hidden" download="board.svg">下载 SVG</a>
+          <a id="md-download" class="download-link hidden" download="board-minutes.md">下载纪要 Markdown</a>
+          <div id="replay-info" class="replay-info">回放将按服务端 seq 顺序重放笔迹与擦除。</div>
+        </section>
+      </aside>
+    </main>
+
+    <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+    <script src="/socket.io/socket.io.js"></script>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

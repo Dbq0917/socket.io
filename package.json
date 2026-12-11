@@ -1,6 +1,13 @@
 {
   "name": "socket.io",
   "private": true,
+  "scripts": {
+    "board:acceptance": "node --expose-gc task-verify/acceptance.mjs",
+    "board:bench": "node --expose-gc task-verify/bench.mjs --strict",
+    "board:memory": "node --expose-gc task-verify/memory-bench.mjs --strict",
+    "board:e2e": "node examples/collaborative-board/e2e.mjs && node examples/collaborative-board/e2e-http.mjs",
+    "board:check": "bash task-verify/run-checks.sh"
+  },
   "workspaces": [
     "packages/socket.io-component-emitter",
     "packages/engine.io-parser",
