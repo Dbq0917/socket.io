@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>坐席助手可靠性演示</title>
+    <style>
+      :root { color-scheme: light dark; font-family: system-ui, -apple-system, Segoe UI, sans-serif; }
+      body { margin: 0; padding: 24px; background: #f6f7f9; color: #172033; }
+      .card { max-width: 980px; margin: 0 auto 16px; padding: 18px 20px; background: #fff; border: 1px solid #dfe3ea; border-radius: 14px; box-shadow: 0 8px 24px rgba(20, 30, 50, .06); }
+      h1 { margin: 0 0 8px; font-size: 22px; }
+      .muted { color: #667085; font-size: 13px; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 14px; }
+      .metric { padding: 12px; border-radius: 10px; background: #f2f4f8; }
+      .metric b { display: block; font-size: 24px; margin-top: 4px; }
+      .badge { display: inline-flex; min-width: 28px; justify-content: center; padding: 2px 9px; border-radius: 999px; background: #d92d20; color: #fff; font-weight: 700; }
+      .ok { color: #067647; font-weight: 700; }
+      .warn { color: #b54708; font-weight: 700; }
+      .err { color: #b42318; font-weight: 700; }
+      button { margin: 8px 8px 0 0; padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; cursor: pointer; }
+      button:hover { background: #f1f5f9; }
+      ul { margin: 12px 0 0; padding-left: 20px; max-height: 220px; overflow: auto; font-variant-numeric: tabular-nums; }
+      code { background: #eef2f7; padding: 1px 5px; border-radius: 5px; }
+    </style>
+  </head>
+  <body>
+    <section class="card">
+      <h1>坐席助手 · 幂等补发与标签页在线</h1>
+      <div class="muted">
+        Agent <code id="agent"></code> · Tab <code id="tab"></code> ·
+        在三个标签页打开同一 URL；发布消息：<code>curl -X POST localhost:4173/publish -H 'content-type: application/json' -d '{"agentId":"seat-1","text":"hello"}'</code>
+      </div>
+      <div class="grid">
+        <div class="metric">未读徽标 <b><span id="unread" class="badge">0</span></b></div>
+        <div class="metric">同步状态 <b id="sync">idle</b></div>
+        <div class="metric">已接收/重复 <b><span id="accepted">0</span> / <span id="duplicates">0</span></b></div>
+        <div class="metric">最后序列 <b id="cursor">0</b></div>
+        <div class="metric">房间标签页 <b id="presence">0</b></div>
+        <div class="metric">重连中 <b id="reconnecting">0</b></div>
+      </div>
+      <button id="reconnect">模拟网络抖动重连</button>
+      <button id="read">标记到最后一条已读</button>
+      <ul id="messages"></ul>
+    </section>
+    <script src="/socket.io/socket.io.js"></script>
+    <script type="module">
+      import { SeatClientState } from "/seat-lib/client-state.mjs";
+      import { SEAT_EVENTS } from "/seat-lib/events.mjs";
+
+      const agentId = new URLSearchParams(location.search).get("agent") || "seat-1";
+      let tabId = sessionStorage.getItem("seat-assistant-tab-id");
+      if (!tabId) {
+        tabId = crypto.randomUUID();
+        sessionStorage.setItem("seat-assistant-tab-id", tabId);
+      }
+
+      const state = new SeatClientState({ agentId, tabId });
+      const messageList = [];
+      const $ = (id) => document.getElementById(id);
+
+      $("agent").textContent = agentId;
+      $("tab").textContent = tabId.slice(0, 8);
+
+      function render() {
+        const snapshot = state.snapshot();
+        $("unread").textContent = snapshot.unread;
+        $("sync").textContent = snapshot.syncState;
+        $("sync").className = snapshot.syncState === "synced" ? "ok" : snapshot.syncState === "error" ? "err" : "warn";
+        $("accepted").textContent = snapshot.accepted;
+        $("duplicates").textContent = snapshot.duplicates;
+        $("cursor").textContent = snapshot.contiguousThrough;
+        $("presence").textContent = snapshot.presence?.onlineTabs ?? 0;
+        $("reconnecting").textContent = snapshot.presence?.reconnectingTabs ?? 0;
+        $("messages").innerHTML = messageList
+          .slice(-30)
+          .reverse()
+          .map((item) => `<li>#${item.seq} · ${item.bytes}B · ${item.duplicate ? "duplicate ignored" : "accepted"}</li>`)
+          .join("");
+      }
+
+      const socket = io({ auth: { seat: { agentId, tabId } } });
+
+      function synchronize() {
+        state.beginSync();
+        socket.emit(SEAT_EVENTS.SYNC, { agentId, tabId, lastSeq: state.contiguousThrough });
+        render();
+      }
+
+      socket.on("connect", synchronize);
+      socket.on("connect_error", (error) => {
+        state.failSync({ code: "CONNECT_ERROR", message: error.message });
+        render();
+      });
+      socket.on(SEAT_EVENTS.MESSAGE, (message) => {
+        const result = state.ingest(message);
+        messageList.push({
+          seq: message.seq,
+          bytes: message.payload?.byteLength ?? message.payload?.length ?? 0,
+          duplicate: result.duplicate,
+        });
+        render();
+      });
+      socket.on(SEAT_EVENTS.SYNC_END, (payload) => {
+        state.completeSync(payload);
+        render();
+      });
+      socket.on(SEAT_EVENTS.SYNC_ERROR, (payload) => {
+        state.failSync(payload);
+        render();
+      });
+      socket.on(SEAT_EVENTS.UNREAD, (payload) => {
+        state.applyUnread(payload);
+        render();
+      });
+      socket.on(SEAT_EVENTS.PRESENCE, (payload) => {
+        state.applyPresence(payload);
+        render();
+      });
+
+      $("reconnect").addEventListener("click", () => {
+        socket.disconnect();
+        setTimeout(() => socket.connect(), 350);
+      });
+      $("read").addEventListener("click", () => {
+        socket.emit(SEAT_EVENTS.READ, { agentId, tabId, seq: state.latestSeq });
+      });
+
+      render();
+    </script>
+  </body>
+</html>

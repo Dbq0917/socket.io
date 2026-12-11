@@ -19,6 +19,12 @@
     "@types/estree": "0.0.52",
     "@types/lodash": "4.14.189"
   },
+  "scripts": {
+    "seat:acceptance": "node --expose-gc task-verify/acceptance.mjs",
+    "seat:bench": "node --expose-gc task-verify/bench.mjs --strict",
+    "seat:memory": "node --expose-gc task-verify/memory-bench.mjs --strict",
+    "seat:check": "bash task-verify/run-checks.sh"
+  },
   "devDependencies": {
     "@babel/core": "^7.24.7",
     "@babel/plugin-transform-object-assign": "^7.24.7",

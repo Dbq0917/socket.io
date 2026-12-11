@@ -1,0 +1,16 @@
+{
+  "name": "@socket.io/seat-assistant-example",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Reliable multi-tab seat assistant delivery, reconciliation, and presence example",
+  "scripts": {
+    "start": "node server.mjs",
+    "e2e": "node e2e.mjs",
+    "e2e:presence": "node e2e-multi-tab.mjs"
+  },
+  "dependencies": {
+    "socket.io": "^4.8.4",
+    "socket.io-client": "^4.8.4"
+  }
+}
